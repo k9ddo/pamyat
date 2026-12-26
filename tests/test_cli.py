@@ -218,3 +218,40 @@ def test_export_output_option_writes_file_and_skips_on_error(tmp_path):
     failed_write = runner.invoke(app, [*args, "export", "--chat", "Team", "-o", str(unwritable)])
     assert failed_write.exit_code == 1
     assert "Could not write to" in failed_write.stderr
+
+
+def test_cli_search_date_range_and_validation(tmp_path, monkeypatch):
+    monkeypatch.setenv("PAMYAT_EMBED_BACKEND", "hash")
+    chat = tmp_path / "chat.txt"
+    chat.write_text(
+        "01/05/2024, 09:00 - Ahmed: travel early\n"
+        "10/05/2024, 15:30 - Sara: travel middle\n"
+        "20/05/2024, 18:00 - Omar: travel late\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "p.db"
+    assert runner.invoke(app, ["--db", str(db), "import", str(chat)]).exit_code == 0
+    assert runner.invoke(app, ["--db", str(db), "embed"]).exit_code == 0
+
+    res = runner.invoke(
+        app,
+        [
+            "--db", str(db), "search", "travel",
+            "--since", "2024-05-01", "--until", "2024-05-10", "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    texts = {row["text"] for row in json.loads(res.output)["results"]}
+    assert texts == {"travel early", "travel middle"}
+
+    bad_date = runner.invoke(app, ["--db", str(db), "search", "travel", "--since", "2024-99-99"])
+    assert bad_date.exit_code == 1
+    assert "Invalid --since" in bad_date.output
+
+    bad_range = runner.invoke(
+        app,
+        ["--db", str(db), "search", "travel", "--since", "2024-05-20", "--until", "2024-05-01"],
+    )
+    assert bad_range.exit_code == 1
+    assert "must not be after" in bad_range.output
+

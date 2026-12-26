@@ -151,15 +151,30 @@ def _cosine_distance(a: Sequence[float], b: Sequence[float]) -> float:
     return 1.0 - dot / (norm_a * norm_b)
 
 
-def _filter_by_chat(
-    conn: sqlite3.Connection, ids: list[int], chat_id: str | None
+def _filter_ids(
+    conn: sqlite3.Connection,
+    ids: list[int],
+    chat_id: str | None,
+    since: str | None,
+    until: str | None,
 ) -> set[int]:
-    if not chat_id or not ids:
+    if not (chat_id or since or until) or not ids:
         return set(ids)
     placeholders = ",".join("?" for _ in ids)
+    clauses = [f"id IN ({placeholders})"]
+    params: list[object] = [*ids]
+    if chat_id:
+        clauses.append("chat_id = ?")
+        params.append(chat_id)
+    if since:
+        clauses.append("substr(timestamp, 1, 10) >= ?")
+        params.append(since)
+    if until:
+        clauses.append("substr(timestamp, 1, 10) <= ?")
+        params.append(until)
     rows = conn.execute(
-        f"SELECT id FROM messages WHERE chat_id = ? AND id IN ({placeholders})",
-        [chat_id, *ids],
+        f"SELECT id FROM messages WHERE {' AND '.join(clauses)}",
+        params,
     ).fetchall()
     return {row[0] for row in rows}
 
@@ -169,9 +184,12 @@ def search(
     query_vector: Sequence[float],
     k: int = 50,
     chat_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
 ) -> list[tuple[int, float]]:
     """Find the ``k`` nearest messages to ``query_vector``."""
-    overfetch = k * 5 + 20 if chat_id else k
+    has_filter = bool(chat_id or since or until)
+    overfetch = k * 5 + 20 if has_filter else k
     if has_vec(conn) and _vec_table_exists(conn):
         rows = conn.execute(
             """
@@ -182,7 +200,7 @@ def search(
             (pack_vector(query_vector), overfetch),
         ).fetchall()
         if rows:
-            allowed = _filter_by_chat(conn, [row[0] for row in rows], chat_id)
+            allowed = _filter_ids(conn, [row[0] for row in rows], chat_id, since, until)
             return [
                 (row[0], float(row[1]))
                 for row in rows
@@ -190,14 +208,25 @@ def search(
             ][:k]
 
     # Portable fallback: cosine scan in Python.
-    if chat_id:
+    if has_filter:
+        clauses: list[str] = []
+        params: list[object] = []
+        if chat_id:
+            clauses.append("m.chat_id = ?")
+            params.append(chat_id)
+        if since:
+            clauses.append("substr(m.timestamp, 1, 10) >= ?")
+            params.append(since)
+        if until:
+            clauses.append("substr(m.timestamp, 1, 10) <= ?")
+            params.append(until)
         rows = conn.execute(
-            """
+            f"""
             SELECT v.message_id, v.embedding
             FROM message_vectors v JOIN messages m ON m.id = v.message_id
-            WHERE m.chat_id = ?
+            WHERE {' AND '.join(clauses)}
             """,
-            (chat_id,),
+            params,
         ).fetchall()
     else:
         rows = conn.execute(

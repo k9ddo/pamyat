@@ -7,6 +7,7 @@ import json
 import sqlite3
 import sys
 from contextlib import ExitStack
+from datetime import date
 from enum import StrEnum
 from importlib import resources
 from pathlib import Path
@@ -185,6 +186,12 @@ def search_cmd(
         "hybrid", "--mode", help="hybrid (default), fts, or semantic."
     ),
     chat: Optional[str] = typer.Option(None, "--chat", help="Search inside one chat."),
+    since: Optional[str] = typer.Option(
+        None, "--since", help="Only messages on or after YYYY-MM-DD."
+    ),
+    until: Optional[str] = typer.Option(
+        None, "--until", help="Only messages on or before YYYY-MM-DD."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Print results as JSON."),
 ) -> None:
     """Search messages with keywords, vectors, or both."""
@@ -192,6 +199,18 @@ def search_cmd(
     mode = mode.lower()
     if mode not in MODES:
         _fail(f"Unknown search mode: {mode}. Choices: {', '.join(MODES)}")
+    if since is not None:
+        try:
+            since = date.fromisoformat(since).isoformat()
+        except ValueError:
+            _fail(f"Invalid --since date: {since!r}. Expected YYYY-MM-DD.")
+    if until is not None:
+        try:
+            until = date.fromisoformat(until).isoformat()
+        except ValueError:
+            _fail(f"Invalid --until date: {until!r}. Expected YYYY-MM-DD.")
+    if since and until and since > until:
+        _fail(f"--since ({since}) must not be after --until ({until}).")
 
     conn = connect(settings.db_path)
     try:
@@ -203,7 +222,14 @@ def search_cmd(
                 _fail(f"Could not load the embedding model: {exc}")
         try:
             results = run_search(
-                conn, query, k=limit, mode=mode, chat_id=chat, embedder=embedder
+                conn,
+                query,
+                k=limit,
+                mode=mode,
+                chat_id=chat,
+                since=since,
+                until=until,
+                embedder=embedder,
             )
         except ValueError as exc:
             _fail(str(exc))

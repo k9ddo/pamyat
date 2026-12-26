@@ -167,12 +167,64 @@ def test_fts_expands_additional_arabic_dialect_variants(db):
     _add(db, "خالد", "وصل أمس")
     _add(db, "منى", "شكرا كثير")
     _add(db, "عمر", "كيف حالك اليوم")
+    _add(db, "ليلى", "ماذا تريد")
+    _add(db, "هند", "إيه أنا جاهز")
+    _add(db, "ياسر", "عندي هواية الرسم")
     db.commit()
 
-    assert len(fts.search(db, "وين")) == 1
-    assert len(fts.search(db, "فين")) == 1
-    assert len(fts.search(db, "امتى")) == 1
-    assert len(fts.search(db, "امبارح")) == 1
-    assert len(fts.search(db, "وايد")) == 1
-    assert len(fts.search(db, "شو اخبارك")) == 1
+    # Each dialect form expands to the single message with its standard equivalent.
+    for query in (
+        "شلون",
+        "ازاي",
+        "كيفاش",
+        "وين",
+        "فين",
+        "امتى",
+        "إيمتى",
+        "وقتاش",
+        "شو",
+        "إيش",
+        "ماذا",
+        "امبارح",
+        "البارحة",
+        "وايد",
+        "كتير",
+    ):
+        assert len(fts.search(db, query)) == 1, query
+
+    for query in ("كيف حالك", "شو أخبارك", "وش أخبارك", "عامل إيه"):
+        assert len(fts.search(db, query)) == 1, query
+
+    # "إيه" ("yes") and "هواية" ("hobby") stay literal and do not expand.
+    assert len(fts.search(db, "إيه")) == 1
+    assert len(fts.search(db, "هواية")) == 1
+
+
+def test_search_date_range_filters_all_modes(db, embedder):
+    for day, text in (
+        (1, "رحلة مبكرة"),
+        (10, "رحلة وسطى"),
+        (20, "رحلة متأخرة"),
+    ):
+        insert_message(
+            db,
+            Message("whatsapp", "c", "أحمد", datetime(2024, 5, day, 12, 0), text),
+        )
+    db.commit()
+    embed_pending(db, embedder)
+
+    for mode in ("fts", "semantic", "hybrid"):
+        res = run_search(
+            db, "رحلة", mode=mode, since="2024-05-01", until="2024-05-10", embedder=embedder
+        )
+        texts = {hit.message["text"] for hit in res.hits}
+        assert texts == {"رحلة مبكرة", "رحلة وسطى"}
+
+        single = run_search(
+            db, "رحلة", mode=mode, since="2024-05-20", until="2024-05-20", embedder=embedder
+        )
+        assert {hit.message["text"] for hit in single.hits} == {"رحلة متأخرة"}
+
+    with pytest.raises(ValueError, match="after"):
+        run_search(db, "رحلة", since="2024-05-20", until="2024-05-01")
 

@@ -59,6 +59,8 @@ def run_search(
     k: int = 10,
     mode: str = "hybrid",
     chat_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
     embedder: Embedder | None = None,
 ) -> SearchResults:
     """Run keyword, semantic, or hybrid search and return ranked messages."""
@@ -66,6 +68,8 @@ def run_search(
         raise ValueError(
             f"Unknown search mode: {mode!r}. Choose one of: {', '.join(MODES)}"
         )
+    if since and until and since > until:
+        raise ValueError(f"--since ({since}) must not be after --until ({until}).")
     candidate_limit = max(k * 5, 50)
 
     fts_ids: list[int] = []
@@ -73,7 +77,9 @@ def run_search(
     warning: str | None = None
 
     if mode in ("hybrid", "fts"):
-        fts_ids = fts.search(conn, query, limit=candidate_limit, chat_id=chat_id)
+        fts_ids = fts.search(
+            conn, query, limit=candidate_limit, chat_id=chat_id, since=since, until=until
+        )
 
     if mode in ("hybrid", "semantic"):
         if embedder is None:
@@ -85,7 +91,12 @@ def run_search(
                 vec_ids = [
                     message_id
                     for message_id, _distance in vector.search(
-                        conn, query_vector, k=candidate_limit, chat_id=chat_id
+                        conn,
+                        query_vector,
+                        k=candidate_limit,
+                        chat_id=chat_id,
+                        since=since,
+                        until=until,
                     )
                 ]
 
