@@ -159,3 +159,33 @@ def test_fts_expands_dialect_and_spelling_variants(db):
     # Other curated single-word and hamza variants match.
     assert len(fts.search(db, "ليش")) == 1
     assert len(fts.search(db, "مسئول")) == 1
+
+
+def test_search_date_range_filters_all_modes(db, embedder):
+    for day, text in (
+        (1, "رحلة مبكرة"),
+        (10, "رحلة وسطى"),
+        (20, "رحلة متأخرة"),
+    ):
+        insert_message(
+            db,
+            Message("whatsapp", "c", "أحمد", datetime(2024, 5, day, 12, 0), text),
+        )
+    db.commit()
+    embed_pending(db, embedder)
+
+    for mode in ("fts", "semantic", "hybrid"):
+        res = run_search(
+            db, "رحلة", mode=mode, since="2024-05-01", until="2024-05-10", embedder=embedder
+        )
+        texts = {hit.message["text"] for hit in res.hits}
+        assert texts == {"رحلة مبكرة", "رحلة وسطى"}
+
+        single = run_search(
+            db, "رحلة", mode=mode, since="2024-05-20", until="2024-05-20", embedder=embedder
+        )
+        assert {hit.message["text"] for hit in single.hits} == {"رحلة متأخرة"}
+
+    with pytest.raises(ValueError, match="after"):
+        run_search(db, "رحلة", since="2024-05-20", until="2024-05-01")
+

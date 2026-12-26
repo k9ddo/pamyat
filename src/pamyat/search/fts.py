@@ -81,12 +81,15 @@ def search(
     query: str,
     limit: int = 50,
     chat_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
 ) -> list[int]:
     """Return matching message ids, best BM25 score first."""
     match = build_match_query(query)
     if match is None:
         return []
-    fetch = limit if not chat_id else max(limit * 5, 200)
+    has_filter = bool(chat_id or since or until)
+    fetch = limit if not has_filter else max(limit * 5, 200)
     try:
         rows = conn.execute(
             """
@@ -100,13 +103,24 @@ def search(
     except sqlite3.OperationalError:
         return []
     ids = [row[0] for row in rows]
-    if chat_id:
+    if has_filter and ids:
         placeholders = ",".join("?" for _ in ids)
+        clauses = [f"id IN ({placeholders})"]
+        params: list[object] = [*ids]
+        if chat_id:
+            clauses.append("chat_id = ?")
+            params.append(chat_id)
+        if since:
+            clauses.append("substr(timestamp, 1, 10) >= ?")
+            params.append(since)
+        if until:
+            clauses.append("substr(timestamp, 1, 10) <= ?")
+            params.append(until)
         allowed = {
             row[0]
             for row in conn.execute(
-                f"SELECT id FROM messages WHERE chat_id = ? AND id IN ({placeholders})",
-                [chat_id, *ids],
+                f"SELECT id FROM messages WHERE {' AND '.join(clauses)}",
+                params,
             ).fetchall()
         }
         ids = [message_id for message_id in ids if message_id in allowed]
