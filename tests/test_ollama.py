@@ -64,3 +64,19 @@ def test_remote_ollama_url_is_rejected():
         ensure_local_url("https://example.com")
     with pytest.raises(ValueError):
         ollama_client.summarize(["x"], url="http://192.168.1.5:11434")
+
+
+def test_summarize_prompt_uses_fixed_sections(monkeypatch):
+    captured = {}
+
+    def fake_post(url, json, timeout):
+        captured.update(json=json)
+        return FakeResponse({"response": "ملخص"})
+
+    monkeypatch.setattr(ollama_client.httpx, "post", fake_post)
+    ollama_client.summarize(["[2024] أحمد: مرحبا"])
+    prompt = captured["json"]["prompt"]
+    for heading in ("ملخص", "القرارات", "الوعود والالتزامات", "المواعيد", "نقاط مفتوحة"):
+        assert heading in prompt
+    assert "Skip a section" in prompt
+    assert "do not invent information" in prompt

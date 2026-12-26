@@ -65,9 +65,12 @@ def summarize(
 ) -> str:
     """Summarize a conversation in Arabic with decisions and commitments."""
     prompt = (
-        "Summarize the following conversation in Arabic in 3 main bullet points, "
-        "and mention decisions and commitments if any. "
-        "Keep names and dates as written, and do not invent information.\n\n"
+        "Summarize the following conversation in Arabic using exactly these "
+        "section headings, in this order, with bullet points under each:\n"
+        "ملخص\nالقرارات\nالوعود والالتزامات\nالمواعيد\nنقاط مفتوحة\n"
+        "Skip a section when there is nothing to put in it. "
+        "Keep names and dates as written, and do not invent information. "
+        "Example:\nملخص\n- اتفق الفريق على خطة السفر.\n\n"
         + _clip(messages, max_chars)
     )
     return _generate(prompt, model=model, url=url)
